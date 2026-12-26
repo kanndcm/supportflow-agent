@@ -1,0 +1,22 @@
+
+# Python 虚拟环境
+.venv/
+venv/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+# 环境变量
+.env
+.env.*
+!.env.example
+
+# PyCharm 配置
+.idea/
+
+# 测试缓存
+.pytest_cache/
+
+# 日志
+*.log
