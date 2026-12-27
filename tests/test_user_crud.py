@@ -1,49 +1,53 @@
+
+import uuid
+
 from sqlalchemy import select
 
-from app.db.database import SessionLocal
 from app.models.user import User
 
 
-def test_user_crud():
-    db = SessionLocal()
+def test_user_crud(db_session):
+    # 生成唯一用户名，避免测试数据冲突
+    username = f"zhangsan_{uuid.uuid4().hex[:8]}"
 
-    try:
-        # 1. Create：创建用户
-        user = User(
-            username="zhangsan",
-            email="zhangsan@example.com",
-            role="customer"
-        )
+    # 1. Create：创建用户
+    user = User(
+        username=username,
+        email=f"{username}@example.com",
+        role="customer",
+    )
 
-        db.add(user)
-        db.commit()
-        db.refresh(user)
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
 
-        print("创建用户：", user.id, user.username)
+    assert user.id is not None
+    assert user.username == username
 
-        # 2. Read：查询用户
-        statement = select(User).where(
-            User.username == "zhangsan"
-        )
+    # 2. Read：查询用户
+    statement = select(User).where(
+        User.username == username
+    )
 
-        result = db.execute(statement)
-        found_user = result.scalar_one()
+    result = db_session.execute(statement)
+    found_user = result.scalar_one()
 
-        print("查询用户：", found_user.username)
+    assert found_user.username == username
 
-        # 3. Update：修改用户
-        found_user.role = "admin"
+    # 3. Update：修改用户角色
+    found_user.role = "admin"
 
-        db.commit()
-        db.refresh(found_user)
+    db_session.commit()
+    db_session.refresh(found_user)
 
-        print("修改角色：", found_user.role)
+    assert found_user.role == "admin"
 
-        # 4. Delete：删除用户
-        db.delete(found_user)
-        db.commit()
+    # 4. Delete：删除用户
+    db_session.delete(found_user)
+    db_session.commit()
 
-        print("删除用户成功")
+    deleted_user = db_session.execute(
+        select(User).where(User.username == username)
+    ).scalar_one_or_none()
 
-    finally:
-        db.close()
+    assert deleted_user is None

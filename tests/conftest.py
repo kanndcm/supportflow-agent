@@ -1,22 +1,63 @@
 
+import pytest
 import uuid
 
-import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.main import app
+from app.db.database import Base
 from app.api.deps import get_db
-from app.db.database import SessionLocal
 from app.services.user_service import UserService
+
+# 确保所有 ORM 模型都已注册到 Base.metadata
+from app.models.user import User
+from app.models.ticket import Ticket
 
 
 TEST_PASSWORD = "TestPassword123!"
 
 
 @pytest.fixture
-def db_session():
-    """创建测试数据库会话。"""
-    db = SessionLocal()
+def test_engine():
+    """为每个测试创建独立的 SQLite 内存数据库。"""
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    # 开启 SQLite 外键约束
+    @event.listens_for(engine, "connect")
+    def enable_foreign_keys(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    # 创建所有测试表
+    Base.metadata.create_all(bind=engine)
+
+    yield engine
+
+    # 测试结束后删除所有测试表
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
+
+
+@pytest.fixture
+def db_session(test_engine):
+    """提供测试数据库 Session。"""
+
+    TestingSessionLocal = sessionmaker(
+        bind=test_engine,
+        autoflush=False,
+        autocommit=False,
+    )
+
+    db = TestingSessionLocal()
 
     try:
         yield db
@@ -25,11 +66,18 @@ def db_session():
 
 
 @pytest.fixture
-def client():
-    """创建测试 HTTP 客户端。"""
+def client(test_engine):
+    """提供使用 SQLite 测试数据库的 HTTP 客户端。"""
+
+    TestingSessionLocal = sessionmaker(
+        bind=test_engine,
+        autoflush=False,
+        autocommit=False,
+    )
 
     def override_get_db():
-        db = SessionLocal()
+        db = TestingSessionLocal()
+
         try:
             yield db
         finally:
@@ -46,9 +94,7 @@ def client():
 
 @pytest.fixture
 def user_factory(db_session):
-    """创建不同角色的测试用户，并在测试结束后清理。"""
-
-    created_users = []
+    """创建自动化测试用户。"""
 
     def create_user(role="customer"):
         username = f"test_{uuid.uuid4().hex[:10]}"
@@ -68,13 +114,6 @@ def user_factory(db_session):
             db_session.commit()
             db_session.refresh(user)
 
-        created_users.append(user)
-
         return user
 
-    yield create_user
-
-    for user in created_users:
-        db_session.delete(user)
-
-    db_session.commit()
+    return create_user

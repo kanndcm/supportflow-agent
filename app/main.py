@@ -1,31 +1,38 @@
+
 from fastapi import FastAPI, HTTPException
 
 from app.schemas.order import OrderResponse
-from app.schemas.ticket import TicketCreate
 
 from app.core.config import settings
 from app.api.users import router as user_router
 from app.api.auth import router as auth_router
+from app.api.tickets import router as ticket_router
+
 
 app = FastAPI(
     title=settings.APP_NAME,
     description="Enterprise AI Customer Support System",
     version=settings.APP_VERSION,
     debug=settings.DEBUG
-
 )
 
 app.include_router(user_router)
 app.include_router(auth_router)
+app.include_router(ticket_router)
+
+
 @app.get("/")
 def root():
     return {"message": "Hello World"}
 
+
 @app.get("/health")
 def health_check():
-    return {"status": "ok",
-            "project" : "SupportFlow Agent"
-            }
+    return {
+        "status": "ok",
+        "project": "SupportFlow Agent"
+    }
+
 
 @app.get("/orders/{order_id}", response_model=OrderResponse)
 def get_order(order_id: int):
@@ -42,15 +49,10 @@ def get_order(order_id: int):
         "internal_note": "仅供内部使用"
     }
 
+
 @app.get("/products")
 def get_products(category: str = "all"):
     return {
         "category": category,
         "products": ["Laptop", "Phone", "Tablet"]
-    }
-@app.post("/tickets")
-def create_ticket(ticket: TicketCreate):
-    return {
-        "message": "Ticket created successfully",
-        "ticket": ticket.model_dump()
     }
