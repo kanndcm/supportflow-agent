@@ -25,6 +25,14 @@ class UserRepository:
 
         return result.scalar_one_or_none()
 
+    def get_by_id(self, user_id: int) -> User | None:
+        statement = select(User).where(
+            User.id == user_id
+        )
+
+        result = self.db.execute(statement)
+
+        return result.scalar_one_or_none()
     def update(self, user: User) -> User:
         self.db.commit()
         self.db.refresh(user)

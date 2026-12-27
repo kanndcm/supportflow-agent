@@ -3,10 +3,9 @@ from fastapi import FastAPI, HTTPException
 from app.schemas.order import OrderResponse
 from app.schemas.ticket import TicketCreate
 
-
 from app.core.config import settings
 from app.api.users import router as user_router
-
+from app.api.auth import router as auth_router
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -17,7 +16,7 @@ app = FastAPI(
 )
 
 app.include_router(user_router)
-
+app.include_router(auth_router)
 @app.get("/")
 def root():
     return {"message": "Hello World"}

@@ -7,3 +7,5 @@ pytest
 psycopg[binary]
 pwdlib[argon2]
 alembic
+PyJWT
+httpx==0.29.0
