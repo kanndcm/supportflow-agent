@@ -33,3 +33,6 @@ class TicketStatusUpdate(BaseModel):
         "resolved",
         "closed"
     ]
+
+class TicketAssign(BaseModel):
+    agent_id: int = Field(gt=0)

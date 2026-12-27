@@ -49,3 +49,26 @@ class TicketRepository:
         self.db.commit()
         self.db.refresh(ticket)
         return ticket
+
+    def get_by_agent_id(self, agent_id: int) -> list[Ticket]:
+        statement = (
+            select(Ticket)
+            .where(Ticket.assigned_to_id == agent_id)
+            .order_by(Ticket.created_at.desc())
+        )
+
+        result = self.db.execute(statement)
+        return list(result.scalars().all())
+
+    def get_all(self) -> list[Ticket]:
+        statement = select(Ticket).order_by(
+            Ticket.created_at.desc()
+        )
+
+        result = self.db.execute(statement)
+        return list(result.scalars().all())
+    def assign(self, ticket: Ticket, agent_id: int) -> Ticket:
+        ticket.assigned_to_id = agent_id
+        self.db.commit()
+        self.db.refresh(ticket)
+        return ticket
