@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pydantic
+pydantic-settings
+sqlalchemy
+pytest
+psycopg[binary]
+pwdlib[argon2]
+alembic
