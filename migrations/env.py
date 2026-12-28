@@ -21,6 +21,7 @@ if config.config_file_name is not None:
 from app.db.database import Base
 from app.models import user
 from app.models.ticket import Ticket
+from app.models.ticket_comment import TicketComment
 
 target_metadata = Base.metadata
 # other values from the config, defined by the needs of env.py,

@@ -552,3 +552,327 @@ def test_other_agent_cannot_get_ticket_detail(client, user_factory):
     )
 
     assert response.status_code == 404
+
+# ============================
+# Ticket Comment Tests
+# ============================
+
+
+def test_customer_can_create_comment(client, user_factory):
+    """客户可以评论自己的工单。"""
+
+    customer = user_factory(role="customer")
+
+    create_response = create_test_ticket(client, customer)
+    assert create_response.status_code == 201
+
+    ticket_id = create_response.json()["id"]
+
+    response = client.post(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(customer),
+        json={"content": "这是客户提交的评论。"},
+    )
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    assert data["ticket_id"] == ticket_id
+    assert data["user_id"] == customer.id
+    assert data["content"] == "这是客户提交的评论。"
+    assert "id" in data
+    assert "created_at" in data
+
+
+def test_customer_can_get_own_ticket_comments(client, user_factory):
+    """客户可以查看自己工单的评论。"""
+
+    customer = user_factory(role="customer")
+
+    create_response = create_test_ticket(client, customer)
+    ticket_id = create_response.json()["id"]
+
+    comment_response = client.post(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(customer),
+        json={"content": "第一条评论"},
+    )
+
+    assert comment_response.status_code == 201
+
+    response = client.get(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(customer),
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["content"] == "第一条评论"
+    assert data[0]["user_id"] == customer.id
+
+
+def test_customer_cannot_comment_on_other_users_ticket(
+    client,
+    user_factory,
+):
+    """客户不能评论其他客户的工单。"""
+
+    customer_a = user_factory(role="customer")
+    customer_b = user_factory(role="customer")
+
+    create_response = create_test_ticket(client, customer_a)
+    ticket_id = create_response.json()["id"]
+
+    response = client.post(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(customer_b),
+        json={"content": "未经授权的评论"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_customer_cannot_get_other_users_ticket_comments(
+    client,
+    user_factory,
+):
+    """客户不能查看其他客户工单的评论。"""
+
+    customer_a = user_factory(role="customer")
+    customer_b = user_factory(role="customer")
+
+    create_response = create_test_ticket(client, customer_a)
+    ticket_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(customer_b),
+    )
+
+    assert response.status_code == 404
+
+
+def test_assigned_agent_can_create_comment(client, user_factory):
+    """分配到工单的客服可以发表评论。"""
+
+    customer = user_factory(role="customer")
+    admin = user_factory(role="admin")
+    agent = user_factory(role="agent")
+
+    create_response = create_test_ticket(client, customer)
+    ticket_id = create_response.json()["id"]
+
+    assign_response = client.patch(
+        f"/api/v1/tickets/{ticket_id}/assign",
+        headers=get_auth_headers(admin),
+        json={"agent_id": agent.id},
+    )
+
+    assert assign_response.status_code == 200
+
+    response = client.post(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(agent),
+        json={"content": "您好，我是负责处理此工单的客服。"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["user_id"] == agent.id
+
+
+def test_assigned_agent_can_get_ticket_comments(client, user_factory):
+    """分配到工单的客服可以查看工单评论。"""
+
+    customer = user_factory(role="customer")
+    admin = user_factory(role="admin")
+    agent = user_factory(role="agent")
+
+    create_response = create_test_ticket(client, customer)
+    ticket_id = create_response.json()["id"]
+
+    assign_response = client.patch(
+        f"/api/v1/tickets/{ticket_id}/assign",
+        headers=get_auth_headers(admin),
+        json={"agent_id": agent.id},
+    )
+
+    assert assign_response.status_code == 200
+
+    comment_response = client.post(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(customer),
+        json={"content": "请帮我处理这个问题。"},
+    )
+
+    assert comment_response.status_code == 201
+
+    response = client.get(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(agent),
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+
+
+def test_unassigned_agent_cannot_create_comment(client, user_factory):
+    """未分配到工单的客服不能发表评论。"""
+
+    customer = user_factory(role="customer")
+    agent = user_factory(role="agent")
+
+    create_response = create_test_ticket(client, customer)
+    ticket_id = create_response.json()["id"]
+
+    response = client.post(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(agent),
+        json={"content": "未分配客服的评论"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_admin_can_create_comment_on_any_ticket(client, user_factory):
+    """管理员可以评论任意工单。"""
+
+    customer = user_factory(role="customer")
+    admin = user_factory(role="admin")
+
+    create_response = create_test_ticket(client, customer)
+    ticket_id = create_response.json()["id"]
+
+    response = client.post(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(admin),
+        json={"content": "管理员补充的处理意见"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["user_id"] == admin.id
+
+
+def test_admin_can_get_any_ticket_comments(client, user_factory):
+    """管理员可以查看任意工单的评论。"""
+
+    customer = user_factory(role="customer")
+    admin = user_factory(role="admin")
+
+    create_response = create_test_ticket(client, customer)
+    ticket_id = create_response.json()["id"]
+
+    comment_response = client.post(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(customer),
+        json={"content": "客户提交的评论"},
+    )
+
+    assert comment_response.status_code == 201
+
+    response = client.get(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(admin),
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+
+
+def test_create_comment_on_nonexistent_ticket(client, user_factory):
+    """不能在不存在的工单下发表评论。"""
+
+    customer = user_factory(role="customer")
+
+    response = client.post(
+        "/api/v1/tickets/999999/comments",
+        headers=get_auth_headers(customer),
+        json={"content": "测试评论"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_get_comments_from_nonexistent_ticket(client, user_factory):
+    """不能查询不存在的工单评论。"""
+
+    customer = user_factory(role="customer")
+
+    response = client.get(
+        "/api/v1/tickets/999999/comments",
+        headers=get_auth_headers(customer),
+    )
+
+    assert response.status_code == 404
+
+
+def test_create_empty_comment(client, user_factory):
+    """评论内容不能为空。"""
+
+    customer = user_factory(role="customer")
+
+    create_response = create_test_ticket(client, customer)
+    ticket_id = create_response.json()["id"]
+
+    response = client.post(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(customer),
+        json={"content": ""},
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_too_long_comment(client, user_factory):
+    """评论内容不能超过5000个字符。"""
+
+    customer = user_factory(role="customer")
+
+    create_response = create_test_ticket(client, customer)
+    ticket_id = create_response.json()["id"]
+
+    response = client.post(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=get_auth_headers(customer),
+        json={"content": "A" * 5001},
+    )
+
+    assert response.status_code == 422
+
+
+def test_comments_are_returned_in_creation_order(client, user_factory):
+    """评论应该按照创建顺序返回。"""
+
+    customer = user_factory(role="customer")
+
+    create_response = create_test_ticket(client, customer)
+    ticket_id = create_response.json()["id"]
+
+    headers = get_auth_headers(customer)
+
+    contents = ["第一条评论", "第二条评论", "第三条评论"]
+
+    for content in contents:
+        response = client.post(
+            f"/api/v1/tickets/{ticket_id}/comments",
+            headers=headers,
+            json={"content": content},
+        )
+        assert response.status_code == 201
+
+    response = client.get(
+        f"/api/v1/tickets/{ticket_id}/comments",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    returned_contents = [
+        comment["content"]
+        for comment in response.json()
+    ]
+
+    assert returned_contents == contents

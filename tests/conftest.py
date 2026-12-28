@@ -15,8 +15,7 @@ from app.services.user_service import UserService
 # 确保所有 ORM 模型都已注册到 Base.metadata
 from app.models.user import User
 from app.models.ticket import Ticket
-
-
+from app.models.ticket_comment import TicketComment
 TEST_PASSWORD = "TestPassword123!"
 
 

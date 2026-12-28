@@ -9,9 +9,11 @@ from app.schemas.ticket import (
     TicketResponse,
     TicketStatusUpdate,
     TicketAssign,
+    TicketCommentCreate,
+    TicketCommentResponse,
 )
 from app.services.ticket_service import TicketService
-
+from app.services.ticket_comment_service import TicketCommentService
 
 router = APIRouter(
     prefix="/api/v1/tickets",
@@ -184,3 +186,50 @@ def update_ticket_status(
         )
 
     return ticket
+@router.post(
+    "/{ticket_id}/comments",
+    response_model=TicketCommentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_ticket_comment(
+    ticket_id: int,
+    comment_data: TicketCommentCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    comment_service = TicketCommentService(db)
+
+    try:
+        return comment_service.create_comment(
+            ticket_id=ticket_id,
+            content=comment_data.content,
+            current_user=current_user,
+        )
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        )
+
+
+@router.get(
+    "/{ticket_id}/comments",
+    response_model=list[TicketCommentResponse],
+)
+def get_ticket_comments(
+    ticket_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    comment_service = TicketCommentService(db)
+
+    try:
+        return comment_service.get_comments(
+            ticket_id=ticket_id,
+            current_user=current_user,
+        )
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        )

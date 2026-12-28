@@ -36,3 +36,15 @@ class TicketStatusUpdate(BaseModel):
 
 class TicketAssign(BaseModel):
     agent_id: int = Field(gt=0)
+class TicketCommentCreate(BaseModel):
+    content: str = Field(min_length=1, max_length=5000)
+
+
+class TicketCommentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    ticket_id: int
+    user_id: int
+    content: str
+    created_at: datetime
