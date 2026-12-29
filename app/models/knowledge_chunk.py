@@ -1,4 +1,4 @@
-from datetime import datetime
+﻿from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
@@ -64,7 +64,7 @@ class KnowledgeChunk(Base):
     )
 
     embedding = mapped_column(
-        Vector(),
+        Vector(1024),
         nullable=True,
     )
 
