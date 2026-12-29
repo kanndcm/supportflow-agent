@@ -58,7 +58,7 @@ def test_index_maps_upstream_api_error_to_502(
     )
 
     assert response.status_code == 502
-    assert response.json()["detail"] == "Embedding 上游服务调用失败"
+    assert response.json()["detail"] == "Embedding \u670d\u52a1\u8c03\u7528\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002"
 
 
 def test_index_maps_runtime_error_to_503(

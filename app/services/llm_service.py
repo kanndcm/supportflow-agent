@@ -91,7 +91,7 @@ class LLMService:
         self.client = OpenAI(
             api_key=settings.DEEPSEEK_API_KEY,
             base_url=settings.DEEPSEEK_BASE_URL,
-            timeout=30.0,
+            timeout=settings.DEEPSEEK_TIMEOUT_SECONDS,
             max_retries=1,
         )
 

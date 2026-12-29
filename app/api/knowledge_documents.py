@@ -16,6 +16,7 @@ from app.schemas.knowledge_document import (
     KnowledgePublishResponse,
 )
 from app.services.embedding_service import EmbeddingConfigurationError
+from app.services.upstream_errors import upstream_http_status
 from app.services.knowledge_document_service import KnowledgeDocumentService
 
 
@@ -142,9 +143,15 @@ def index_knowledge_document(
         raise HTTPException(status_code=404, detail=str(exc))
     except APIError as exc:
         db.rollback()
+        upstream_status = upstream_http_status(exc)
+        detail = (
+            "Embedding \u670d\u52a1\u6682\u65f6\u4e0d\u53ef\u7528\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002"
+            if upstream_status == 503
+            else "Embedding \u670d\u52a1\u8c03\u7528\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002"
+        )
         raise HTTPException(
-            status_code=502,
-            detail="Embedding 上游服务调用失败",
+            status_code=upstream_status,
+            detail=detail,
         ) from exc
     except EmbeddingConfigurationError as exc:
         db.rollback()

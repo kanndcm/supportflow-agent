@@ -23,3 +23,9 @@ __pycache__/
 
 # Docker local credentials
 .env.docker
+
+# Local database backups
+backups/
+
+# Local runtime logs
+logs/

@@ -68,7 +68,7 @@ def test_planner_failure_fails_closed_without_tool_execution(
     assert "无法完成任务规划" in response.json()["reply"]
 
 
-def test_planner_timeout_returns_502(
+def test_planner_timeout_returns_503(
     client,
     user_factory,
     monkeypatch,
@@ -104,13 +104,13 @@ def test_planner_timeout_returns_502(
         json={"message": "帮我查询工单 15"},
     )
 
-    assert response.status_code == 502
+    assert response.status_code == 503
     assert response.json()["detail"] == (
         "AI 服务暂时不可用，请稍后重试。"
     )
 
 
-def test_intent_classification_timeout_returns_502(
+def test_intent_classification_timeout_returns_503(
     client,
     user_factory,
     monkeypatch,
@@ -142,7 +142,7 @@ def test_intent_classification_timeout_returns_502(
         json={"message": "你好"},
     )
 
-    assert response.status_code == 502
+    assert response.status_code == 503
     assert response.json()["detail"] == (
         "AI 服务暂时不可用，请稍后重试。"
     )

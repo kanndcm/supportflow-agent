@@ -292,7 +292,7 @@ def test_agent_chat_ai_service_error(
 
     assert response.status_code == 502
     assert response.json()["detail"] == (
-    "AI 服务暂时不可用，请稍后重试。"
+    "AI 服务调用失败，请稍后重试。"
 )
 
     conversations = db_session.scalars(

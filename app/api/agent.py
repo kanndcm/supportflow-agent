@@ -15,6 +15,7 @@ from app.schemas.agent import (
     KnowledgeSource,
 )
 from app.services.agent_task_planner import AgentTaskPlanner
+from app.services.upstream_errors import upstream_http_status
 from app.services.agent_tool_service import AgentToolService
 from app.services.agent_workflow import build_agent_workflow
 from app.services.conversation_service import ConversationService
@@ -535,12 +536,18 @@ def chat_with_agent(
             sources=sources,
         )
 
-    except APIError:
+    except APIError as exc:
         db.rollback()
-        raise HTTPException(
-            status_code=502,
-            detail="AI 服务暂时不可用，请稍后重试。",
+        upstream_status = upstream_http_status(exc)
+        detail = (
+            "AI \u670d\u52a1\u6682\u65f6\u4e0d\u53ef\u7528\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002"
+            if upstream_status == 503
+            else "AI \u670d\u52a1\u8c03\u7528\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002"
         )
+        raise HTTPException(
+            status_code=upstream_status,
+            detail=detail,
+        ) from exc
 
     except LookupError:
         db.rollback()
