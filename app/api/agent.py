@@ -16,6 +16,7 @@ from app.schemas.agent import (
 )
 from app.services.agent_task_planner import AgentTaskPlanner
 from app.services.agent_tool_service import AgentToolService
+from app.services.agent_workflow import build_agent_workflow
 from app.services.conversation_service import ConversationService
 from app.services.conversation_message_service import ConversationMessageService
 from app.services.knowledge_vector_service import KnowledgeVectorService
@@ -84,7 +85,9 @@ def require_ticket_clarification(task_plan: Any) -> None:
     ]
 
 
-def build_knowledge_sources(results: list[Any]) -> list[KnowledgeSource]:
+def build_knowledge_sources(
+    results: list[Any],
+) -> list[KnowledgeSource]:
     """仅根据服务端实际检索结果构造来源，不接受模型生成的来源。"""
 
     return [
@@ -97,6 +100,24 @@ def build_knowledge_sources(results: list[Any]) -> list[KnowledgeSource]:
             similarity=item.similarity,
         )
         for item in results
+    ]
+
+
+def build_direct_transcript(
+    message: str,
+    answer: str,
+) -> list[dict[str, Any]]:
+    """构造不涉及工具调用的对话记录。"""
+
+    return [
+        {
+            "role": "user",
+            "content": message,
+        },
+        {
+            "role": "assistant",
+            "content": answer,
+        },
     ]
 
 
@@ -137,77 +158,92 @@ def chat_with_agent(
 
         llm_service = LLMService()
 
-        # 普通回答不附带知识来源。
-        sources: list[KnowledgeSource] = []
+        # 3. 定义 LangGraph 工作节点。
+        # 保留在 API 模块中创建服务对象的方式，
+        # 以兼容现有测试对 app.api.agent 的 monkeypatch。
 
-        # 3. 意图识别。
-        intent = AgentIntent(
-            intent="other",
-            confidence=0.0,
-            reply="暂时无法准确判断用户意图。",
-        )
+        def classify_and_plan(
+            state: dict[str, Any],
+        ) -> dict[str, Any]:
+            """执行意图识别和任务规划。"""
 
-        classifier = getattr(
-            llm_service,
-            "classify_intent",
-            None,
-        )
+            intent = AgentIntent(
+                intent="other",
+                confidence=0.0,
+                reply="暂时无法准确判断用户意图。",
+            )
 
-        if callable(classifier):
-            try:
-                intent = classifier(
-                    message=request.message,
-                    history=history,
-                )
-            except (
-                ValueError,
-                TypeError,
-                RuntimeError,
+            classifier = getattr(
+                llm_service,
+                "classify_intent",
+                None,
+            )
+
+            if callable(classifier):
+                try:
+                    intent = classifier(
+                        message=request.message,
+                        history=history,
+                    )
+                except (
+                    ValueError,
+                    TypeError,
+                    RuntimeError,
+                ):
+                    intent = AgentIntent(
+                        intent="other",
+                        confidence=0.0,
+                        reply="暂时无法准确判断用户意图。",
+                    )
+
+            task_plan = None
+            planning_failed = False
+
+            # 兼容现有测试中的 FakeLLMService。
+            # 真实 LLMService 有 client 属性，必须经过任务规划。
+            if getattr(llm_service, "client", None) is not None:
+                try:
+                    planner = AgentTaskPlanner(llm_service)
+
+                    task_plan = planner.plan_task(
+                        message=request.message,
+                        history=history,
+                    )
+
+                except (
+                    ValueError,
+                    TypeError,
+                    RuntimeError,
+                ):
+                    # 规划失败时采用 fail-closed 策略。
+                    # 不允许退回不受任务计划约束的工具调用。
+                    planning_failed = True
+
+            return {
+                "intent": intent,
+                "task_plan": task_plan,
+                "planning_failed": planning_failed,
+            }
+
+        def validate_ticket_context(
+            state: dict[str, Any],
+        ) -> dict[str, Any]:
+            """使用服务端上下文核验工单编号。"""
+
+            task_plan = state.get("task_plan")
+
+            if (
+                task_plan is None
+                or task_plan.task_type not in QUERY_TASK_TYPES
             ):
-                intent = AgentIntent(
-                    intent="other",
-                    confidence=0.0,
-                    reply="暂时无法准确判断用户意图。",
-                )
+                return {}
 
-        # 4. 任务规划。
-        task_plan = None
-        planning_failed = False
-
-        # 兼容现有测试中的 FakeLLMService。
-        # 真实 LLMService 有 client 属性，必须经过任务规划。
-        if getattr(llm_service, "client", None) is not None:
-            try:
-                planner = AgentTaskPlanner(llm_service)
-
-                task_plan = planner.plan_task(
-                    message=request.message,
-                    history=history,
-                )
-
-            except (
-                ValueError,
-                TypeError,
-                RuntimeError,
-            ):
-                # 规划失败时采用 fail-closed 策略。
-                # 不允许退回不受任务计划约束的工具调用。
-                planning_failed = True
-
-        # 5. 服务端独立核验工单编号。
-        if (
-            task_plan is not None
-            and task_plan.task_type in QUERY_TASK_TYPES
-        ):
             grounded_ticket_id, ambiguous = resolve_ticket_id(
                 current_message=request.message,
                 history=history,
             )
 
-            if ambiguous:
-                require_ticket_clarification(task_plan)
-
-            elif grounded_ticket_id is None:
+            if ambiguous or grounded_ticket_id is None:
                 require_ticket_clarification(task_plan)
 
             else:
@@ -216,74 +252,103 @@ def chat_with_agent(
                 task_plan.needs_clarification = False
                 task_plan.clarification_question = None
 
-        # 6. 确定当前任务允许使用的工具或专用执行流程。
-        allowed_tool_names = None
-        expected_ticket_id = None
+            return {
+                "task_plan": task_plan,
+            }
 
-        if planning_failed:
-            answer = (
-                "抱歉，当前暂时无法完成任务规划。"
-                "为避免执行错误操作，请稍后重试。"
-            )
+        def prepare_execution(
+            state: dict[str, Any],
+        ) -> dict[str, Any]:
+            """根据任务计划生成服务端执行策略。"""
 
-            transcript = [
-                {
-                    "role": "user",
-                    "content": request.message,
-                },
-                {
-                    "role": "assistant",
-                    "content": answer,
-                },
-            ]
+            task_plan = state.get("task_plan")
 
-        elif (
-            task_plan is not None
-            and task_plan.needs_clarification
-        ):
-            answer = (
-                task_plan.reply
-                or task_plan.clarification_question
-                or "请提供需要查询的工单编号，以便继续查询。"
-            )
+            allowed_tool_names = None
+            expected_ticket_id = None
 
-            transcript = [
-                {
-                    "role": "user",
-                    "content": request.message,
-                },
-                {
-                    "role": "assistant",
-                    "content": answer,
-                },
-            ]
+            if task_plan is not None:
+                allowed_tool_names = TASK_TOOL_ALLOWLIST.get(
+                    task_plan.task_type
+                )
 
-        elif (
-            task_plan is not None
-            and not task_plan.supported
-        ):
-            answer = (
-                task_plan.reply
-                or "抱歉，当前系统暂不支持该操作。"
-            )
+                if (
+                    allowed_tool_names is not None
+                    and not task_plan.needs_clarification
+                    and task_plan.supported
+                ):
+                    expected_ticket_id = task_plan.ticket_id
 
-            transcript = [
-                {
-                    "role": "user",
-                    "content": request.message,
-                },
-                {
-                    "role": "assistant",
-                    "content": answer,
-                },
-            ]
+            return {
+                "allowed_tool_names": allowed_tool_names,
+                "expected_ticket_id": expected_ticket_id,
+            }
 
-        elif (
-            task_plan is not None
-            and task_plan.task_type == "knowledge_question"
-        ):
-            # 知识库问答采用服务端专用 RAG 流程。
-            # 不将检索能力开放成普通 Agent 工具。
+        def direct_response(
+            state: dict[str, Any],
+        ) -> dict[str, Any]:
+            """处理不需要调用工具或 RAG 的任务。"""
+
+            task_plan = state.get("task_plan")
+
+            if state.get("planning_failed"):
+                answer = (
+                    "抱歉，当前暂时无法完成任务规划。"
+                    "为避免执行错误操作，请稍后重试。"
+                )
+
+            elif (
+                task_plan is not None
+                and task_plan.needs_clarification
+            ):
+                answer = (
+                    task_plan.reply
+                    or task_plan.clarification_question
+                    or "请提供需要查询的工单编号，以便继续查询。"
+                )
+
+            elif (
+                task_plan is not None
+                and not task_plan.supported
+            ):
+                answer = (
+                    task_plan.reply
+                    or "抱歉，当前系统暂不支持该操作。"
+                )
+
+            elif (
+                task_plan is not None
+                and state.get("allowed_tool_names") is None
+            ):
+                answer = (
+                    task_plan.reply
+                    or "抱歉，当前系统暂不支持该类型的任务。"
+                )
+
+            elif (
+                task_plan is not None
+                and state.get("expected_ticket_id") is None
+            ):
+                answer = (
+                    task_plan.clarification_question
+                    or "请提供工单编号，以便继续查询。"
+                )
+
+            else:
+                answer = "抱歉，当前暂时无法处理该请求，请稍后重试。"
+
+            return {
+                "answer": answer,
+                "transcript": build_direct_transcript(
+                    request.message,
+                    answer,
+                ),
+            }
+
+        def knowledge_answer(
+            state: dict[str, Any],
+        ) -> dict[str, Any]:
+            """执行服务端专用 RAG 流程。"""
+
             try:
                 knowledge_service = KnowledgeVectorService(db)
 
@@ -291,6 +356,8 @@ def chat_with_agent(
                     query=request.message,
                     top_k=5,
                 )
+
+                sources: list[KnowledgeSource] = []
 
                 if not results:
                     answer = (
@@ -307,6 +374,15 @@ def chat_with_agent(
 
                     sources = build_knowledge_sources(results)
 
+                return {
+                    "answer": answer,
+                    "sources": sources,
+                    "transcript": build_direct_transcript(
+                        request.message,
+                        answer,
+                    ),
+                }
+
             except APIError:
                 raise
 
@@ -322,67 +398,19 @@ def chat_with_agent(
                     detail="知识库服务暂时不可用，请稍后重试。",
                 )
 
-            transcript = [
-                {
-                    "role": "user",
-                    "content": request.message,
-                },
-                {
-                    "role": "assistant",
-                    "content": answer,
-                },
-            ]
+        def execute_tools(
+            state: dict[str, Any],
+        ) -> dict[str, Any]:
+            """执行受服务端任务白名单约束的工具调用。"""
 
-        elif task_plan is not None:
-            # 只允许服务端明确支持的工单查询任务。
-            allowed_tool_names = TASK_TOOL_ALLOWLIST.get(
-                task_plan.task_type
+            allowed_tool_names = state.get(
+                "allowed_tool_names"
             )
 
-            if allowed_tool_names is None:
-                answer = (
-                    task_plan.reply
-                    or "抱歉，当前系统暂不支持该类型的任务。"
-                )
+            expected_ticket_id = state.get(
+                "expected_ticket_id"
+            )
 
-                transcript = [
-                    {
-                        "role": "user",
-                        "content": request.message,
-                    },
-                    {
-                        "role": "assistant",
-                        "content": answer,
-                    },
-                ]
-
-            elif task_plan.ticket_id is None:
-                answer = (
-                    task_plan.clarification_question
-                    or "请提供工单编号，以便继续查询。"
-                )
-
-                transcript = [
-                    {
-                        "role": "user",
-                        "content": request.message,
-                    },
-                    {
-                        "role": "assistant",
-                        "content": answer,
-                    },
-                ]
-
-            else:
-                expected_ticket_id = task_plan.ticket_id
-                transcript = None
-
-        else:
-            # 仅用于没有 client 的测试替身，保持旧测试兼容。
-            transcript = None
-
-        # 7. 需要调用工单对话模型时，创建受任务策略约束的工具执行器。
-        if transcript is None:
             tool_executor = AgentToolService(
                 db=db,
                 current_user=current_user,
@@ -398,8 +426,17 @@ def chat_with_agent(
                 "return_messages": True,
             }
 
+            classifier = getattr(
+                llm_service,
+                "classify_intent",
+                None,
+            )
+
             if callable(classifier):
+                intent = state["intent"]
                 context_reply = intent.reply
+
+                task_plan = state.get("task_plan")
 
                 if task_plan is not None:
                     context_reply += (
@@ -418,7 +455,7 @@ def chat_with_agent(
 
                 chat_arguments["task_context"] = task_context
 
-            if task_plan is not None:
+            if state.get("task_plan") is not None:
                 chat_arguments["allowed_tool_names"] = (
                     allowed_tool_names
                 )
@@ -427,7 +464,35 @@ def chat_with_agent(
                 **chat_arguments
             )
 
-        # 8. 保存本轮用户消息、assistant 消息和工具结果。
+            return {
+                "answer": answer,
+                "transcript": transcript,
+            }
+
+        # 4. 构建并执行 LangGraph 工作流。
+        workflow = build_agent_workflow(
+            classify_and_plan=classify_and_plan,
+            validate_ticket_context=validate_ticket_context,
+            prepare_execution=prepare_execution,
+            direct_response=direct_response,
+            knowledge_answer=knowledge_answer,
+            execute_tools=execute_tools,
+        )
+
+        workflow_result = workflow.invoke(
+            {
+                "message": request.message,
+                "history": history,
+                "llm_service": llm_service,
+                "sources": [],
+            }
+        )
+
+        answer = workflow_result["answer"]
+        transcript = workflow_result["transcript"]
+        sources = workflow_result.get("sources", [])
+
+        # 5. 保存本轮用户消息、assistant 消息和工具结果。
         for item in transcript:
             role = item["role"]
 
@@ -461,7 +526,7 @@ def chat_with_agent(
                     commit=False,
                 )
 
-        # 9. 统一提交本轮对话数据。
+        # 6. 统一提交本轮对话数据。
         db.commit()
 
         return AgentChatResponse(

@@ -13,3 +13,5 @@ openai
 pgvector==0.5.1
 
 tiktoken
+
+langgraph==1.3.6
