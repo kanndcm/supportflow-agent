@@ -9,3 +9,7 @@ pwdlib[argon2]
 alembic
 PyJWT
 httpx==0.29.0
+openai
+pgvector==0.5.1
+
+tiktoken
