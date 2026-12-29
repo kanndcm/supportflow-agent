@@ -1,43 +1,35 @@
-﻿from typing import Any, Callable, TypedDict
+﻿import logging
+from functools import wraps
+from time import perf_counter
+from typing import Any, Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+logger = logging.getLogger(__name__)
+
 
 class AgentWorkflowState(TypedDict, total=False):
-    """Agent LangGraph 工作流共享状态。"""
-
     message: str
     history: list[dict[str, Any]]
-
     llm_service: Any
     intent: Any
     task_plan: Any
-
     planning_failed: bool
     allowed_tool_names: set[str] | None
     expected_ticket_id: int | None
-
     answer: str
     transcript: list[dict[str, Any]] | None
     sources: list[Any]
-
     request: Any
     db: Any
     log_db: Any
     current_user: Any
 
 
-WorkflowNode = Callable[
-    [AgentWorkflowState],
-    dict[str, Any],
-]
+WorkflowNode = Callable[[AgentWorkflowState], dict[str, Any]]
 
 
-def select_execution_path(
-    state: AgentWorkflowState,
-) -> str:
-    """根据已经过服务端核验的任务状态选择执行路径。"""
-
+def select_execution_path(state: AgentWorkflowState) -> str:
     if state.get("planning_failed"):
         return "direct"
 
@@ -64,8 +56,38 @@ def select_execution_path(
     return "tools"
 
 
+def instrument_workflow_node(
+    node_name: str,
+    node: WorkflowNode,
+) -> WorkflowNode:
+    @wraps(node)
+    def wrapper(state: AgentWorkflowState) -> dict[str, Any]:
+        started_at = perf_counter()
+        outcome = "error"
+
+        try:
+            result = node(state)
+            outcome = "success"
+            return result
+        finally:
+            duration_ms = round(
+                (perf_counter() - started_at) * 1000,
+                2,
+            )
+
+            logger.info(
+                "Agent workflow node completed",
+                extra={
+                    "workflow_node": node_name,
+                    "duration_ms": duration_ms,
+                    "outcome": outcome,
+                },
+            )
+
+    return wrapper
+
+
 def build_agent_workflow(
-    *,
     classify_and_plan: WorkflowNode,
     validate_ticket_context: WorkflowNode,
     prepare_execution: WorkflowNode,
@@ -73,54 +95,26 @@ def build_agent_workflow(
     knowledge_answer: WorkflowNode,
     execute_tools: WorkflowNode,
 ):
-    """构建 Agent 的显式 LangGraph 工作流。"""
+    nodes = {
+        "classify_and_plan": classify_and_plan,
+        "validate_ticket_context": validate_ticket_context,
+        "prepare_execution": prepare_execution,
+        "direct_response": direct_response,
+        "knowledge_answer": knowledge_answer,
+        "execute_tools": execute_tools,
+    }
 
     graph = StateGraph(AgentWorkflowState)
 
-    graph.add_node(
-        "classify_and_plan",
-        classify_and_plan,
-    )
+    for node_name, node in nodes.items():
+        graph.add_node(
+            node_name,
+            instrument_workflow_node(node_name, node),
+        )
 
-    graph.add_node(
-        "validate_ticket_context",
-        validate_ticket_context,
-    )
-
-    graph.add_node(
-        "prepare_execution",
-        prepare_execution,
-    )
-
-    graph.add_node(
-        "direct_response",
-        direct_response,
-    )
-
-    graph.add_node(
-        "knowledge_answer",
-        knowledge_answer,
-    )
-
-    graph.add_node(
-        "execute_tools",
-        execute_tools,
-    )
-
-    graph.add_edge(
-        START,
-        "classify_and_plan",
-    )
-
-    graph.add_edge(
-        "classify_and_plan",
-        "validate_ticket_context",
-    )
-
-    graph.add_edge(
-        "validate_ticket_context",
-        "prepare_execution",
-    )
+    graph.add_edge(START, "classify_and_plan")
+    graph.add_edge("classify_and_plan", "validate_ticket_context")
+    graph.add_edge("validate_ticket_context", "prepare_execution")
 
     graph.add_conditional_edges(
         "prepare_execution",
@@ -137,3 +131,4 @@ def build_agent_workflow(
     graph.add_edge("execute_tools", END)
 
     return graph.compile()
+
