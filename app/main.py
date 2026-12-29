@@ -1,6 +1,4 @@
-from fastapi import FastAPI, HTTPException
-
-from app.schemas.order import OrderResponse
+from fastapi import FastAPI
 
 from app.core.config import settings
 from app.api.users import router as user_router
@@ -26,38 +24,6 @@ app.include_router(agent_tool_logs_router)
 app.include_router(knowledge_documents_router)
 
 
-@app.get("/")
-def root():
-    return {"message": "Hello World"}
-
-
 @app.get("/health")
 def health_check():
-    return {
-        "status": "ok",
-        "project": "SupportFlow Agent",
-    }
-
-
-@app.get("/orders/{order_id}", response_model=OrderResponse)
-def get_order(order_id: int):
-    if order_id != 10001:
-        raise HTTPException(
-            status_code=404,
-            detail="Order not found",
-        )
-
-    return {
-        "order_id": order_id,
-        "status": "shipped",
-        "message": "Order found successfully",
-        "internal_note": "仅供内部使用",
-    }
-
-
-@app.get("/products")
-def get_products(category: str = "all"):
-    return {
-        "category": category,
-        "products": ["Laptop", "Phone", "Tablet"],
-    }
+    return {"status": "ok", "project": "SupportFlow Agent"}

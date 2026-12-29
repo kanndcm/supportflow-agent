@@ -1,4 +1,4 @@
-﻿services:
+services:
   db:
     image: pgvector/pgvector:pg17
     container_name: supportflow-db
@@ -16,6 +16,12 @@
       timeout: 5s
       retries: 20
       start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: 2g
 
   api:
     build:
@@ -23,6 +29,7 @@
       dockerfile: Dockerfile
     container_name: supportflow-api
     restart: unless-stopped
+    init: true
     env_file:
       - .env
     environment:
@@ -34,6 +41,17 @@
     depends_on:
       db:
         condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 200
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test:
         - CMD
