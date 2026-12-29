@@ -14,6 +14,7 @@ from app.api.tickets import router as ticket_router
 from app.api.agent import router as agent_router
 from app.api.agent_tool_logs import router as agent_tool_logs_router
 from app.api.knowledge_documents import router as knowledge_documents_router
+from app.api.conversations import router as conversations_router
 
 from app.middleware.request_logging import RequestLoggingMiddleware
 
@@ -36,6 +37,7 @@ app.include_router(ticket_router)
 app.include_router(agent_router)
 app.include_router(agent_tool_logs_router)
 app.include_router(knowledge_documents_router)
+app.include_router(conversations_router)
 
 
 @app.get("/health")
